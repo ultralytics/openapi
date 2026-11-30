@@ -960,7 +960,9 @@ function stringExample(schema: JsonSchema, name?: string, patterns = schema.patt
         const lower = run ? allowed("0123456789abcdefghijklmnopqrstuvwxyz") : [];
         const chars = lower.length ? lower : run ? allowed("ABCDEFGHIJKLMNOPQRSTUVWXYZ") : [];
         if (chars.length)
-          return [Array.from({ length: Number(run?.[2] ?? 8) }, (_, index) => chars[index % chars.length]).join("")];
+          return [
+            Array.from({ length: Math.min(Number(run?.[2] ?? 8), 256) }, (_, i) => chars[i % chars.length]).join(""),
+          ];
         const simple = pattern
           .split("|")
           .map((alternative) => alternative.replace(/^\^/, "").replace(/\$$/, ""))
