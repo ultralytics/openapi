@@ -690,6 +690,7 @@ describe("Python generator", () => {
     expect(schemaConstraints(document, schema)).toEqual(["values: detect, segment"]);
     const array = { items: schema, type: "array" };
     expect(schemaLabel(document, array)).toBe("string[]");
+    expect(schemaLabel(document, { anyOf: [schema, { enum: ["pose"], type: "string" }] })).toBe("string");
     expect(schemaConstraints(document, array)).toEqual(["values: detect, segment"]);
     expect(schemaConstraints(document, { anyOf: [schema, { enum: ["pose"], type: "string" }] })).toEqual([
       "values: detect, segment",
