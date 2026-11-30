@@ -691,6 +691,12 @@ describe("Python generator", () => {
     const array = { items: schema, type: "array" };
     expect(schemaLabel(document, array)).toBe("string[]");
     expect(schemaLabel(document, { anyOf: [schema, { enum: ["pose"], type: "string" }] })).toBe("string");
+    expect(schemaLabel(document, { anyOf: [{ type: ["string", "null"] }, { type: "string" }] })).toBe("string | null");
+    expect(
+      schemaLabel(document, {
+        anyOf: [{ type: "integer" }, { items: { anyOf: [{ type: "integer" }, { type: "string" }] }, type: "array" }],
+      }),
+    ).toBe("integer | (integer | string)[]");
     expect(schemaConstraints(document, array)).toEqual(["values: detect, segment"]);
     expect(schemaConstraints(document, { anyOf: [schema, { enum: ["pose"], type: "string" }] })).toEqual([
       "values: detect, segment",
