@@ -954,6 +954,15 @@ function stringExample(schema: JsonSchema, name?: string, patterns = schema.patt
       "example",
       ...patterns.flatMap((pattern) => {
         if (/^[a-zA-Z0-9._-]+$/.test(pattern)) return [pattern];
+        // One character class repeated, such as `^[0-9a-f]{24}$` for an ID or hash: cycle through what it allows
+        const run = /^\^?\[([^\]]+)\](?:\{(\d+)(?:,\d*)?\}|\+)\$?$/.exec(pattern);
+        const allowed = (alphabet: string) => [...alphabet].filter((char) => new RegExp(`^[${run?.[1]}]$`).test(char));
+        const lower = run ? allowed("0123456789abcdefghijklmnopqrstuvwxyz") : [];
+        const chars = lower.length ? lower : run ? allowed("ABCDEFGHIJKLMNOPQRSTUVWXYZ") : [];
+        if (chars.length)
+          return [
+            Array.from({ length: Math.min(Number(run?.[2] ?? 8), 256) }, (_, i) => chars[i % chars.length]).join(""),
+          ];
         const simple = pattern
           .split("|")
           .map((alternative) => alternative.replace(/^\^/, "").replace(/\$$/, ""))

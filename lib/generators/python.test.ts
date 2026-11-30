@@ -723,6 +723,7 @@ describe("Python generator", () => {
     expect(schemaExample(document, { format: "email", type: "string" })).toBe("jane@example.com");
     expect(schemaExample(document, { format: "ipv4", type: "string" })).toBe("192.0.2.1");
     expect(schemaExample(document, { format: "custom", type: "string" })).toBe("<custom value>");
+    expect(schemaExample(document, { pattern: "^[0-9a-fA-F]{24}$", type: "string" })).toBe("0123456789abcdef01234567");
     expect(schemaExample(document, { format: "date", type: "string" }, 0, "data")).toBe("2026-01-01");
     expect(
       schemaExample(document, {
