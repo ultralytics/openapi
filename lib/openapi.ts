@@ -1492,10 +1492,18 @@ export function schemaLabel(document: OpenApiDocument, input: JsonSchema | undef
   if (!input) return "any";
   const schema = resolveSchema(document, input) ?? input;
   if (input.$ref) return input.$ref.split("/").at(-1) ?? "object";
-  if (schema.oneOf || schema.anyOf)
-    return (schema.oneOf ?? schema.anyOf ?? []).map((item) => schemaLabel(document, item)).join(" | ");
+  if (schema.oneOf || schema.anyOf) {
+    // One flat list of distinct types, so variants that differ only in their values read "string", not "string | string"
+    const labels = (schema.oneOf ?? schema.anyOf ?? []).flatMap((item) =>
+      schemaLabel(document, item).split(/ \| (?![^(]*\))/),
+    );
+    return [...new Set(labels)].join(" | ");
+  }
   if (Array.isArray(schema.type)) return schema.type.join(" | ");
-  if (schema.type === "array") return `${schemaLabel(document, schema.items)}[]`;
+  if (schema.type === "array") {
+    const item = schemaLabel(document, schema.items);
+    return `${item.includes(" | ") ? `(${item})` : item}[]`;
+  }
   return schema.type ?? (schema.properties ? "object" : "any");
 }
 
