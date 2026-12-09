@@ -357,7 +357,16 @@ function methodSource(document: OpenApiDocument, operation: PythonOperation, asy
   ].join("\n");
 }
 
-function resourceSource(document: OpenApiDocument, resource: string, operations: PythonOperation[]): string {
+function httpImport(config: OpenApiConfig): string {
+  return config.python.httpLibrary === "httpx2" ? "import httpx2 as httpx" : "import httpx";
+}
+
+function resourceSource(
+  document: OpenApiDocument,
+  config: OpenApiConfig,
+  resource: string,
+  operations: PythonOperation[],
+): string {
   const responseTypes = [...new Set(operations.map((operation) => operation.responseName).filter(Boolean))].sort();
   const imports = responseTypes.length
     ? `from ..types import (\n${responseTypes.map((name) => `    ${name},`).join("\n")}\n)\n`
@@ -374,7 +383,7 @@ function resourceSource(document: OpenApiDocument, resource: string, operations:
     .join(" ")
     .replace(/"(?:[^"\\]|\\.)*"/g, "");
   const typingImports = ["Any", "BinaryIO", "Literal"].filter((name) => new RegExp(`\\b${name}\\b`).test(types));
-  const typingSource = `${/\bSequence\b/.test(types) ? "from collections.abc import Sequence\n" : ""}from typing import ${[...typingImports, "cast"].join(", ")}\n\nimport httpx\n\n`;
+  const typingSource = `${/\bSequence\b/.test(types) ? "from collections.abc import Sequence\n" : ""}from typing import ${[...typingImports, "cast"].join(", ")}\n\n${httpImport(config)}\n\n`;
   const clientImports = [
     ...(body.includes("NotGiven") ? ["NOT_GIVEN"] : []),
     "AsyncAPIClient",
@@ -697,7 +706,7 @@ from collections.abc import Sequence
 from typing import Any
 from urllib.parse import quote
 
-import httpx
+${httpImport(config)}
 
 ${config.python.authProvider ? "from ._auth import get_api_key\n" : ""}from ._exceptions import APIConnectionError, APIError
 ${config.python.hooksProvider ? "from ._hooks import async_response_hook, response_hook\n" : ""}
@@ -846,7 +855,7 @@ function publicClientSource(
   const enter = async
     ? `    async def __aenter__(self) -> ${className}:  # noqa: PYI034\n        return self\n\n    async def __aexit__(\n        self,\n        exc_type: type[BaseException] | None,\n        exc: BaseException | None,\n        traceback: object,\n    ) -> None:\n        await self.close()`
     : `    def __enter__(self) -> ${className}:  # noqa: PYI034\n        return self\n\n    def __exit__(\n        self,\n        exc_type: type[BaseException] | None,\n        exc: BaseException | None,\n        traceback: object,\n    ) -> None:\n        self.close()`;
-  return `from __future__ import annotations\n\nfrom collections.abc import Sequence\n\nimport httpx\n\nfrom ._client import ${apiClient}, _resolve_api_key\nfrom .resources import (\n${imports.map((name) => `    ${name},`).join("\n")}\n)\n\n\nclass ${className}:\n    """Client for the ${pythonDocstringText(config.name, "    ")}."""\n\n    def __init__(\n        self,\n        *,\n        api_key: str | None = None,\n        base_url: str = "${baseUrl}",\n        timeout: float | httpx.Timeout = 60.0,\n        max_retries: int = 2,\n        retry_methods: Sequence[str] = ("GET", "HEAD", "OPTIONS"),\n        http_client: ${httpClient} | None = None,\n    ) -> None:\n        """Initialize the client.\n\n        Args:\n            api_key (str, optional): API key. Defaults to ${pythonDocstringText(config.apiKey.environment, "            ")}${config.python.authProvider ? " then the configured credential provider" : ""}. Pass an empty string to disable authentication.\n            base_url (str): API base URL.\n            timeout (float | httpx.Timeout): Request timeout.\n            max_retries (int): Retries for connection errors and retryable responses.\n            retry_methods (Sequence[str]): HTTP methods safe to repeat after network errors or HTTP 408, 409, 429, and 5xx responses. Defaults to GET, HEAD, OPTIONS. Opt in only when the operation is safe to repeat and its request body can be resent.\n            http_client (${httpClient}, optional): Custom HTTP client${config.python.hooksProvider ? ", used as is without the configured response hooks" : ""}.\n        """\n        resolved_api_key = _resolve_api_key(api_key)\n        self._client = ${apiClient}(\n            api_key=resolved_api_key,\n            base_url=base_url,\n            timeout=timeout,\n            max_retries=max_retries,\n            retry_methods=retry_methods,\n            http_client=http_client,\n        )\n${properties}\n\n    ${async ? "async " : ""}def close(self) -> None:\n        """Close the underlying HTTP client."""\n        ${async ? "await " : ""}self._client.close()\n\n${enter}\n`;
+  return `from __future__ import annotations\n\nfrom collections.abc import Sequence\n\n${httpImport(config)}\n\nfrom ._client import ${apiClient}, _resolve_api_key\nfrom .resources import (\n${imports.map((name) => `    ${name},`).join("\n")}\n)\n\n\nclass ${className}:\n    """Client for the ${pythonDocstringText(config.name, "    ")}."""\n\n    def __init__(\n        self,\n        *,\n        api_key: str | None = None,\n        base_url: str = "${baseUrl}",\n        timeout: float | httpx.Timeout = 60.0,\n        max_retries: int = 2,\n        retry_methods: Sequence[str] = ("GET", "HEAD", "OPTIONS"),\n        http_client: ${httpClient} | None = None,\n    ) -> None:\n        """Initialize the client.\n\n        Args:\n            api_key (str, optional): API key. Defaults to ${pythonDocstringText(config.apiKey.environment, "            ")}${config.python.authProvider ? " then the configured credential provider" : ""}. Pass an empty string to disable authentication.\n            base_url (str): API base URL.\n            timeout (float | httpx.Timeout): Request timeout.\n            max_retries (int): Retries for connection errors and retryable responses.\n            retry_methods (Sequence[str]): HTTP methods safe to repeat after network errors or HTTP 408, 409, 429, and 5xx responses. Defaults to GET, HEAD, OPTIONS. Opt in only when the operation is safe to repeat and its request body can be resent.\n            http_client (${httpClient}, optional): Custom HTTP client${config.python.hooksProvider ? ", used as is without the configured response hooks" : ""}.\n        """\n        resolved_api_key = _resolve_api_key(api_key)\n        self._client = ${apiClient}(\n            api_key=resolved_api_key,\n            base_url=base_url,\n            timeout=timeout,\n            max_retries=max_retries,\n            retry_methods=retry_methods,\n            http_client=http_client,\n        )\n${properties}\n\n    ${async ? "async " : ""}def close(self) -> None:\n        """Close the underlying HTTP client."""\n        ${async ? "await " : ""}self._client.close()\n\n${enter}\n`;
 }
 
 export async function generatePython(
@@ -854,6 +863,10 @@ export async function generatePython(
   config: OpenApiConfig,
   output: string,
 ): Promise<number> {
+  const httpLibrary = config.python.httpLibrary ?? "httpx";
+  if (httpLibrary !== "httpx" && httpLibrary !== "httpx2") {
+    throw new Error("python.httpLibrary must be httpx or httpx2");
+  }
   const resources = prepare(document);
   const version = config.python.version ?? document.info.version;
   if (!/^\d+(\.\d+)*((a|b|rc)\d+)?(\.post\d+)?(\.dev\d+)?$/.test(version)) {
@@ -907,7 +920,7 @@ export async function generatePython(
   await Promise.all([
     Bun.write(
       `${output}/pyproject.toml`,
-      `[build-system]\nrequires = ["uv_build>=0.12.3,<0.13"]\nbuild-backend = "uv_build"\n\n[project]\nname = "${config.python.project}"\nversion = "${version}"\n${projectMetadata}\nreadme = "README.md"\nlicense = "${license.id}"\nlicense-files = ["LICENSE"]\ndependencies = ["httpx>=0.28,<1"]${projectUrls}${config.python.cli ? `\n\n[project.scripts]\n${JSON.stringify(config.python.cli.command)} = "${config.python.package}.cli:main"` : ""}\n\n[tool.ruff]\nline-length = 120\n\n[tool.uv.build-backend]\nmodule-name = "${config.python.package}"\n`,
+      `[build-system]\nrequires = ["uv_build>=0.12.3,<0.13"]\nbuild-backend = "uv_build"\n\n[project]\nname = "${config.python.project}"\nversion = "${version}"\n${projectMetadata}\nreadme = "README.md"\nlicense = "${license.id}"\nlicense-files = ["LICENSE"]\ndependencies = ["${httpLibrary === "httpx2" ? "httpx2>=2.18.1,<3" : "httpx>=0.28,<1"}"]${projectUrls}${config.python.cli ? `\n\n[project.scripts]\n${JSON.stringify(config.python.cli.command)} = "${config.python.package}.cli:main"` : ""}\n\n[tool.ruff]\nline-length = 120\n\n[tool.uv.build-backend]\nmodule-name = "${config.python.package}"\n`,
     ),
     Bun.write(`${output}/README.md`, readme),
     Bun.write(`${output}/LICENSE`, licenseText),
@@ -929,7 +942,7 @@ export async function generatePython(
 
   const resourceExports: string[] = [];
   for (const [resource, operations] of resources) {
-    await Bun.write(`${root}/resources/${resource}.py`, resourceSource(document, resource, operations));
+    await Bun.write(`${root}/resources/${resource}.py`, resourceSource(document, config, resource, operations));
     resourceExports.push(
       `from .${resource} import ${pascal(resource)} as ${pascal(resource)}`,
       `from .${resource} import Async${pascal(resource)} as Async${pascal(resource)}`,
@@ -938,7 +951,7 @@ export async function generatePython(
   await Bun.write(`${root}/resources/__init__.py`, `${resourceExports.sort().join("\n")}\n`);
   await Bun.write(
     `${root}/__init__.py`,
-    `from ._client import NOT_GIVEN, NotGiven\nfrom ._exceptions import APIConnectionError, APIError\nfrom .async_client import Async${config.python.client}\nfrom .client import ${config.python.client}\n\n__all__ = ${JSON.stringify(["NOT_GIVEN", ...["APIConnectionError", "APIError", `Async${config.python.client}`, "NotGiven", config.python.client].sort()])}\n`,
+    `from ._client import NOT_GIVEN, NotGiven, httpx\nfrom ._exceptions import APIConnectionError, APIError\nfrom .async_client import Async${config.python.client}\nfrom .client import ${config.python.client}\n\n__all__ = ${JSON.stringify(["NOT_GIVEN", ...["APIConnectionError", "APIError", `Async${config.python.client}`, "NotGiven", config.python.client, "httpx"].sort()])}\n`,
   );
   return [...resources.values()].reduce((count, operations) => count + operations.length, 0);
 }

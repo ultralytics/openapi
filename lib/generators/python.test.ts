@@ -168,29 +168,79 @@ describe("Python generator", () => {
     }
   });
 
-  test("runs consumer response hooks on the HTTP clients it creates", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "openapi-hooks-"));
-    const server = Bun.serve({ fetch: () => Response.json([]), port: 0 });
-    try {
-      const hooksProvider = join(directory, "hooks.py");
-      const target = join(directory, "generated");
-      await Bun.write(
-        hooksProvider,
-        'def response_hook(response):\n    print("sync", response.status_code)\n\n\nasync def async_response_hook(response):\n    print("async", response.status_code)\n',
-      );
-      await generatePython(document, { ...config, python: { ...config.python, hooksProvider } }, target);
-      const script = `import asyncio, httpx\nfrom example_api import AsyncExample, Example\nExample(api_key="", base_url="${server.url}").widgets.list(limit=1)\nExample(api_key="", base_url="${server.url}", http_client=httpx.Client()).widgets.list(limit=1)\nasyncio.run(AsyncExample(api_key="", base_url="${server.url}").widgets.list(limit=1))\n`;
-      const child = Bun.spawn(
-        ["uv", "run", "--no-project", "--python", "python3", "--with", target, "python", "-c", script],
-        { stdout: "pipe" },
-      );
-      expect(await child.exited).toBe(0);
-      expect((await new Response(child.stdout).text()).trim().split("\n")).toEqual(["sync 200", "async 200"]);
-    } finally {
-      server.stop(true);
-      await rm(directory, { force: true, recursive: true });
-    }
-  });
+  test.each([undefined, "httpx", "httpx2"] as const)(
+    "runs %s clients and consumer hooks over HTTP",
+    async (httpLibrary) => {
+      const directory = await mkdtemp(join(tmpdir(), "openapi-hooks-"));
+      const authorization: (string | null)[] = [];
+      const attempts = new Map<string, number>();
+      const server = Bun.serve({
+        fetch: (request) => {
+          authorization.push(request.headers.get("Authorization"));
+          const limit = new URL(request.url).searchParams.get("limit") ?? "";
+          attempts.set(limit, (attempts.get(limit) ?? 0) + 1);
+          const status = limit === "3" ? 422 : ["2", "4"].includes(limit) && attempts.get(limit) === 1 ? 503 : 200;
+          return Response.json([], { headers: { "Retry-After": "0" }, status });
+        },
+        port: 0,
+      });
+      const unavailable = Bun.serve({ fetch: () => new Response(), port: 0 });
+      unavailable.stop(true);
+      try {
+        const hooksProvider = join(directory, "hooks.py");
+        const target = join(directory, "generated");
+        await Bun.write(
+          hooksProvider,
+          'def response_hook(response):\n    print("sync", response.status_code)\n\n\nasync def async_response_hook(response):\n    print("async", response.status_code)\n',
+        );
+        const fixture = structuredClone(document);
+        const listWidgets = fixture.paths["/widgets"]?.get;
+        if (listWidgets) listWidgets.security = [{ bearerAuth: [] }];
+        await generatePython(fixture, { ...config, python: { ...config.python, hooksProvider, httpLibrary } }, target);
+        const library = httpLibrary ?? "httpx";
+        const script = `import asyncio, importlib.util, unittest
+from example_api import APIConnectionError, APIError, AsyncExample, Example, httpx
+assert httpx is importlib.import_module("${library}")
+assert importlib.util.find_spec("${library === "httpx" ? "httpx2" : "httpx"}") is None
+options = dict(api_key="ul_test", base_url="${server.url}", timeout=httpx.Timeout(5))
+with Example(**options) as client:
+    assert client.widgets.list(limit=1) == []
+with Example(**options, http_client=httpx.Client()) as client:
+    assert client.widgets.list(limit=2, timeout=httpx.Timeout(5)) == []
+    with unittest.TestCase().assertRaises(APIError) as raised:
+        client.widgets.list(limit=3)
+    assert raised.exception.status_code == 422
+with unittest.TestCase().assertRaises(APIConnectionError) as raised, Example(api_key="", base_url="${unavailable.url}", max_retries=0) as client:
+    client.widgets.list(limit=1)
+assert isinstance(raised.exception.__cause__, httpx.HTTPError)
+async def run():
+    async with AsyncExample(**options) as client:
+        assert await client.widgets.list(limit=1) == []
+    async with AsyncExample(**options, http_client=httpx.AsyncClient()) as client:
+        assert await client.widgets.list(limit=4, timeout=httpx.Timeout(5)) == []
+        with unittest.TestCase().assertRaises(APIError) as raised:
+            await client.widgets.list(limit=3)
+        assert raised.exception.status_code == 422
+    with unittest.TestCase().assertRaises(APIConnectionError) as raised:
+        async with AsyncExample(api_key="", base_url="${unavailable.url}", max_retries=0) as client:
+            await client.widgets.list(limit=1)
+    assert isinstance(raised.exception.__cause__, httpx.HTTPError)
+asyncio.run(run())
+`;
+        const child = Bun.spawn(
+          ["uv", "run", "--no-project", "--python", "python3", "--with", target, "python", "-c", script],
+          { stdout: "pipe" },
+        );
+        expect(await child.exited).toBe(0);
+        expect((await new Response(child.stdout).text()).trim().split("\n")).toEqual(["sync 200", "async 200"]);
+        expect(authorization).toEqual(Array(8).fill("Bearer ul_test"));
+        expect(Object.fromEntries(attempts)).toEqual({ 1: 2, 2: 2, 3: 2, 4: 2 });
+      } finally {
+        server.stop(true);
+        await rm(directory, { force: true, recursive: true });
+      }
+    },
+  );
 
   test("generates resource methods and Google-style docstrings", async () => {
     const widgets = await Bun.file(join(output, "src/example_api/resources/widgets.py")).text();

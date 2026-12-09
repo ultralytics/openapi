@@ -19,6 +19,7 @@ export interface OpenApiConfig {
     classifiers?: string[];
     description?: string;
     hooksProvider?: string;
+    httpLibrary?: "httpx" | "httpx2";
     install: string;
     keywords?: string[];
     maintainers?: Array<{ email?: string; name: string }>;
