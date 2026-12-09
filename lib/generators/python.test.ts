@@ -196,7 +196,7 @@ describe("Python generator", () => {
         const fixture = structuredClone(document);
         const listWidgets = fixture.paths["/widgets"]?.get;
         if (listWidgets) listWidgets.security = [{ bearerAuth: [] }];
-        const python = { ...config.python, hooksProvider, httpLibrary, requiresPython: ">=3.10" };
+        const python = { ...config.python, hooksProvider, httpLibrary, requiresPython: "" };
         await generatePython(fixture, { ...config, python }, target);
         const library = httpLibrary ?? "httpx";
         const resolution = Bun.spawnSync(["uv", "pip", "compile", "--python-version", "3.10", "--no-deps", "-"], {
