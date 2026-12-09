@@ -52,7 +52,7 @@ Ultralytics OpenAPI 可从声明为 OpenAPI 3.0 至 3.2.0 的规范中读取 `GE
 
 `source`、`name`、`apiKey.environment` 以及 `python` 中的 `client`、`package` 和 `project` 为必填项，其余均为可选。`python.version` 默认为契约的 `info.version`，因此在 API 中升版一次即可发布 SDK；`python.install` 默认为 `pip install <project>`，`python.readme` 会替换生成包的 README，`repository` 用于填充包的 URL，`docs.basePath` 可将文档挂载到子路径。相对路径相对于配置文件解析。第一个 OpenAPI 服务器将成为 SDK 的默认基础 URL。HTTP Bearer 认证和基于请求头的 API 密钥均派生自 `components.securitySchemes`。
 
-可选的 `python.httpLibrary` 在生成时选择 `"httpx"`（默认）或 `"httpx2"`。选择 `"httpx2"` 后，生成的客户端和资源类型注解使用 HTTPX2，依赖改为 `httpx2>=2.18.1,<3`。现有配置保留 HTTPX 依赖和行为。HTTPX2 需要 Python 3.11+，并默认使用系统证书存储。
+可选的 `python.httpLibrary` 在生成时选择 `"httpx"`（默认）或 `"httpx2"`。选择 `"httpx2"` 后，生成的客户端和资源类型注解使用 HTTPX2，依赖改为 `httpx2>=2.18.1,<3`。现有配置保留 HTTPX 依赖和行为。HTTPX2 需要 Python 3.11+；生成时会将配置的 `requiresPython` 与 `>=3.11` 取交集，保留上限和排除条件。HTTPX2 默认使用系统证书存储。
 
 使用 `from example_api import httpx` 导入 SDK 选择的库，再创建自定义客户端、超时对象或捕获 HTTP 异常；HTTPX 和 HTTPX2 对象不能互换。使用方提供的钩子、凭据模块、CLI 代码和 README 原样复制，启用前须同步迁移其中的 HTTP 导入。参见 [HTTPX2 迁移指南](https://pydantic.dev/docs/httpx2/get-started/migration/)。分阶段迁移时，先发布保留默认后端并导出 `httpx` 的 SDK，再让使用方改用该导出，最后发布启用 HTTPX2 的 SDK。测试并发布重新生成的 SDK 后再更新其使用方；撤销此选项可为后续版本重新生成 HTTPX 变体。
 

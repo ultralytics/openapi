@@ -196,8 +196,14 @@ describe("Python generator", () => {
         const fixture = structuredClone(document);
         const listWidgets = fixture.paths["/widgets"]?.get;
         if (listWidgets) listWidgets.security = [{ bearerAuth: [] }];
-        await generatePython(fixture, { ...config, python: { ...config.python, hooksProvider, httpLibrary } }, target);
+        const python = { ...config.python, hooksProvider, httpLibrary, requiresPython: ">=3.10" };
+        await generatePython(fixture, { ...config, python }, target);
         const library = httpLibrary ?? "httpx";
+        const resolution = Bun.spawnSync(["uv", "pip", "compile", "--python-version", "3.10", "--no-deps", "-"], {
+          stdin: new TextEncoder().encode(target),
+        });
+        expect(resolution.exitCode).toBe(library === "httpx2" ? 1 : 0);
+        if (library === "httpx2") expect(resolution.stderr.toString()).toContain("does not satisfy Python");
         const script = `import asyncio, importlib.util, unittest
 from example_api import APIConnectionError, APIError, AsyncExample, Example, httpx
 assert httpx is importlib.import_module("${library}")
