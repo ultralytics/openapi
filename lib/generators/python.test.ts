@@ -61,7 +61,7 @@ describe("Python generator", () => {
     expect(project).toContain('keywords = ["api-client","openapi","sdk"]');
     expect(project).toContain('"Programming Language :: Python :: 3.11"');
     expect(project).toContain('"Programming Language :: Python :: 3.14"');
-    expect(project).toContain('dependencies = ["httpx>=0.28,<1"]');
+    expect(project).toContain('dependencies = ["httpx2>=2.18.1"]');
     expect(project).toContain('Repository = "https://github.com/ultralytics/openapi"');
     expect(readme).toContain("https://spdx.org/licenses/AGPL-3.0-only.html");
     expect(await Bun.file(join(output, "LICENSE")).text()).toBe(await Bun.file("LICENSE").text());
@@ -179,7 +179,7 @@ describe("Python generator", () => {
         'def response_hook(response):\n    print("sync", response.status_code)\n\n\nasync def async_response_hook(response):\n    print("async", response.status_code)\n',
       );
       await generatePython(document, { ...config, python: { ...config.python, hooksProvider } }, target);
-      const script = `import asyncio, httpx\nfrom example_api import AsyncExample, Example\nExample(api_key="", base_url="${server.url}").widgets.list(limit=1)\nExample(api_key="", base_url="${server.url}", http_client=httpx.Client()).widgets.list(limit=1)\nasyncio.run(AsyncExample(api_key="", base_url="${server.url}").widgets.list(limit=1))\n`;
+      const script = `import asyncio, httpx2\nfrom example_api import AsyncExample, Example\nExample(api_key="", base_url="${server.url}").widgets.list(limit=1)\nExample(api_key="", base_url="${server.url}", http_client=httpx2.Client()).widgets.list(limit=1)\nasyncio.run(AsyncExample(api_key="", base_url="${server.url}").widgets.list(limit=1))\n`;
       const child = Bun.spawn(
         ["uv", "run", "--no-project", "--python", "python3", "--with", target, "python", "-c", script],
         { stdout: "pipe" },

@@ -559,7 +559,7 @@ function pythonFile(value: unknown): PythonExpression {
   );
 }
 
-// The SDK sends multipart file fields to httpx as file content, so Python samples open the file instead of passing its path
+// The SDK sends multipart file fields to httpx2 as file content, so Python samples open the file instead of passing its path
 function pythonMultipartValue(
   document: OpenApiDocument,
   argument: SdkArgument,
