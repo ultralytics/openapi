@@ -75,14 +75,21 @@ Set the API-key environment variable from `openapi.config.json` (`EXAMPLE_API_KE
 from example_api import Example
 
 client = Example()
-widgets = client.widgets.list()
+widgets = client.widgets.list(limit=20)
 ```
 
 ```python
+import asyncio
+
 from example_api import AsyncExample
 
-client = AsyncExample()
-widgets = await client.widgets.list()
+
+async def main():
+    async with AsyncExample() as client:
+        return await client.widgets.list(limit=20)
+
+
+widgets = asyncio.run(main())
 ```
 
 Both clients accept `max_retries` (default 2) and `retry_methods` (default GET, HEAD, OPTIONS). Set `retry_methods=("POST",)` only on a client used for writes that are safe to repeat. Network failures and HTTP 408, 409, 429, and 5xx responses use the existing retry loop; ordinary JSON requests retain their HTTP 429 retries. Opt in only when the request body can also be resent. This setting does not provide server-side idempotency.
