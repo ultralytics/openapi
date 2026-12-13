@@ -58,7 +58,7 @@ Bun, uv, and Python 3.11+ are required: tests run generated Python. CI (`ci.yml`
 ## Conventions
 
 - Consumers follow this repository's `main`, never a SHA or tag. `generated/` and `public/openapi.json` are untracked build output.
-- Generated Python: one client with grouped resources, keyword arguments, and environment authentication; sync and async clients share one resource tree; Google-style docstrings with parenthesized types in Args, Returns, and Raises; must run on Python 3.11 (default `requiresPython`).
+- Generated Python: one client with grouped resources, keyword arguments, and environment authentication; sync and async clients share one resource tree; Google-style docstrings with parenthesized types in Args, Returns, and Raises; must run on Python 3.11 (default `requiresPython`); packages use the configured license, defaulting to AGPL-3.0.
 - UI composes Base UI primitives with `render`, not Radix `asChild`. API keys stay in browser memory and out of copied examples.
 - Ultralytics-owned PyPI packages use `MAJOR.MINOR.PATCH` versions only. License headers are added by Ultralytics Actions; don't add or revert them.
 
