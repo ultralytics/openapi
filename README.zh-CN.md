@@ -51,6 +51,7 @@ Ultralytics OpenAPI 可从声明为 OpenAPI 3.0 至 3.2.0 的规范中读取 `GE
 ```
 
 `source`、`name`、`apiKey.environment` 以及 `python` 中的 `client`、`package` 和 `project` 为必填项，其余均为可选。`python.version` 默认为契约的 `info.version`，因此在 API 中升版一次即可发布 SDK；`python.install` 默认为 `pip install <project>`，`python.readme` 会替换生成包的 README，`repository` 用于填充包的 URL，`docs.basePath` 可将文档挂载到子路径。相对路径相对于配置文件解析。第一个 OpenAPI 服务器将成为 SDK 的默认基础 URL。HTTP Bearer 认证和基于请求头的 API 密钥均派生自 `components.securitySchemes`。
+
 设置 `OPENAPI_CONFIG` 可使用此仓库之外的配置，例如产品专属的使用方配置：
 
 ```bash
@@ -68,14 +69,21 @@ OPENAPI_CONFIG=../product/openapi.config.json bun run build
 from example_api import Example
 
 client = Example()
-widgets = client.widgets.list()
+widgets = client.widgets.list(limit=20)
 ```
 
 ```python
+import asyncio
+
 from example_api import AsyncExample
 
-client = AsyncExample()
-widgets = await client.widgets.list()
+
+async def main():
+    async with AsyncExample() as client:
+        return await client.widgets.list(limit=20)
+
+
+widgets = asyncio.run(main())
 ```
 
 资源来自每个操作的第一个标签，方法名来自路径：资源之后的静态段（`client.deployments.health()`、`client.explore.search()`），若没有则为 `list`/`retrieve`/`create`/`update`/`delete`。在操作上设置 `x-sdk-method`（小写 Python 标识符，每个资源内唯一）可显式指定名称；产品特定的示例值应放在契约的 `example` 字段中。生成的软件包包含类型化资源和 `TypedDict` 响应、多部分上传、临时故障重试以及结构化 API 错误。它需要 Python 3.11 或更高版本。生成的软件包默认采用 AGPL-3.0；设置 `license.id` 和 `license.file` 可使用其他许可证。

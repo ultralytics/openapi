@@ -1,7 +1,5 @@
 # AGENTS.md
 
-Repository guidance for coding agents. `CLAUDE.md` is a symlink to this file.
-
 ## Core Principles (CRITICAL)
 
 **Less is more. The simplest solution is the best solution.** The action hierarchy for every change: **Delete > Replace > Add**.
@@ -28,56 +26,46 @@ After opening a PR:
 
 ## Product Boundary (CRITICAL)
 
-This repository is a standalone, general-purpose OpenAPI-to-SDK and API documentation product, intended to compete with products such as Stainless and Scalar. Third-party users must be able to generate SDKs and documentation for their own APIs without inheriting Ultralytics application behavior.
+This is a standalone, general-purpose OpenAPI-to-SDK and docs product (peers: Stainless, Scalar); third parties must be able to use it for their own APIs without inheriting Ultralytics behavior.
 
-- Never add Ultralytics ML-package or Platform-specific integrations, endpoint knowledge, credential stores, filesystem conventions, business rules, or dependencies to the converter or its generated defaults. Configurable product names do not make application-specific policy generic.
-- Ultralytics-specific SDK behavior belongs in `ultralytics/sdk`, which owns the Python SDK and future language SDKs. Platform API behavior and contracts belong in the Platform repository.
-- Extend the converter only with reusable, opt-in capabilities that make sense for independent API providers. Keep language-specific customization under that language's configuration; default generation must remain independent of any consumer.
-- Keep consumer customizations reproducible through generation and synchronization. Never hand-edit generated output or make the converter depend on a consumer repository.
-- Review every change against this boundary. Relocate application-specific work to its owner instead of teaching the converter about one application.
+- Never add Ultralytics ML-package or Platform-specific integrations, endpoint knowledge, credential stores, filesystem conventions, business rules, or dependencies to the converter or its defaults; configurable names do not make application policy generic. That work belongs in `ultralytics/sdk` (SDK behavior) or the Platform repository (API contracts).
+- Extend the converter only with reusable, opt-in capabilities under the relevant language's config key. Default generation stays consumer-independent; never hand-edit generated output or depend on a consumer repository.
 
 ## Platform SDK release version (CRITICAL)
 
-**The upstream Platform API contract's `info.version` owns the `ultralytics-platform` SDK version; the two MUST be equal.** Never set that SDK's `python.version`, bump it independently, or hand-edit generated versions: generator fixes reach it only after the Platform API maintainers bump and deploy the contract, and `ultralytics/sdk`'s `AGENTS.md` owns the full release and recovery procedure. This consumer policy stays out of the converter; `python.version` remains supported for third-party APIs. Keep public docs and PR text free of private repository names, internal paths, and private PR links.
+The upstream Platform API contract's `info.version` owns the `ultralytics-platform` SDK version; the two MUST be equal. Never set that SDK's `python.version`, bump it independently, or hand-edit generated versions: generator fixes reach it only after the Platform API contract is bumped and deployed, and `ultralytics/sdk`'s `AGENTS.md` owns the release procedure. This consumer policy stays out of the converter; `python.version` remains supported for third-party APIs. Keep public docs and PR text free of private repository names, internal paths, and private PR links.
 
-## Commands and validation
+## Commands
 
 ```bash
 bun install --frozen-lockfile
-bun run generate
-bun run typecheck
-bun run lint
-bun run knip
-bun run test
-bun run build
-python -m compileall -q generated/python/src
+bun run generate # sync contract -> generated/python, ruff format, headers
+bun run typecheck && bun run lint && bun run knip && bun run test && bun run build
+bun test lib/generators/python.test.ts -t "<name>" # single test
 uvx ruff@0.16.2 check generated/python
 ```
 
-Use package scripts: `dev`, `build`, and `generate` synchronize the contract first. Bun, uv, and Python are required; the CLI test runs generated Python. CI (`.github/workflows/ci.yml`) also installs and imports the generated package. `generatePython` deletes its output directory before writing; use only a disposable output path.
+Bun, uv, and Python 3.11+ are required: tests run generated Python. CI (`ci.yml`, Python 3.11 and 3.14) also generates twice and diffs, then installs and imports the generated package. `dev`, `build`, and `generate` run `sync` first.
 
 ## Where to look
 
-- Shared contract interpretation and samples → `lib/openapi.ts`.
-- Python output → `lib/generators/python.ts`, `lib/generators/python.test.ts`.
-- Generation, synchronization, and headers → `scripts/generate.ts`, `scripts/sync.ts`, `scripts/headers.ts`.
-- Configuration schema, required keys, `OPENAPI_CONFIG`, and path resolution → `lib/config.ts`; example config and fixture → `openapi.config.json`, `examples/openapi.json`.
+- Contract parsing, operation/method naming, code samples → `lib/openapi.ts` (exported as `@ultralytics/openapi/openapi`; keep its API stable for consumers).
+- Python SDK renderer and tests → `lib/generators/python.ts`, `lib/generators/python.test.ts`.
+- Config schema, required keys, `OPENAPI_CONFIG`, path resolution → `lib/config.ts`; example config and contract → `openapi.config.json`, `examples/openapi.json`.
+- Sync, generation, headers → `scripts/sync.ts`, `scripts/generate.ts`, `scripts/headers.ts`.
 - Documentation UI → `app/`, `components/`.
 
 ## Conventions
 
-- Ultralytics-owned PyPI packages use `MAJOR.MINOR.PATCH` versions only; no suffixes.
-- License headers (`# Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license`) are added automatically by Ultralytics Actions — don't add or revert them manually.
+- Consumers follow this repository's `main`, never a SHA or tag. `generated/` and `public/openapi.json` are untracked build output.
+- Generated Python: one client with grouped resources, keyword arguments, and environment authentication; sync and async clients share one resource tree; Google-style docstrings with parenthesized types in Args, Returns, and Raises; must run on Python 3.11 (default `requiresPython`).
+- UI composes Base UI primitives with `render`, not Radix `asChild`. API keys stay in browser memory and out of copied examples.
+- Ultralytics-owned PyPI packages use `MAJOR.MINOR.PATCH` versions only. License headers are added by Ultralytics Actions; don't add or revert them.
 
 ## Pitfalls
 
-- Determinism is enforced (CI generates twice and diffs). Resource order follows the contract's path order via `Map` insertion; exports are sorted explicitly (`resourceExports.sort()`). Avoid timestamps, randomness, or unordered iteration in generator code.
-
-Consumers must follow this repository's `main`, never a SHA or tag. Keep contract definitions in the configured input, language output in its renderer, and generated files untracked. API keys stay in browser memory and out of copied examples. Compose the existing Base UI primitives with `render`, not Radix `asChild`.
-
-## Python output conventions
-
-Use one client with grouped resources, keyword arguments, and environment authentication. Sync and async clients share the same resource tree. Generate Google-style docstrings with parenthesized types in Args, Returns, and Raises. Generated packages use the configured license, defaulting to AGPL-3.0.
+- Output must be deterministic (CI diffs two generations): resource order follows contract path order via `Map` insertion and exports are sorted (`resourceExports.sort()`); no timestamps, randomness, or unordered iteration.
+- `generatePython` deletes its output directory before writing; pass only a disposable path.
 
 <!-- BEGIN:nextjs-agent-rules -->
 
