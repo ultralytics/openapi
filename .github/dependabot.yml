@@ -1,5 +1,8 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
+# GitHub Actions updates are managed org-wide by https://github.com/ultralytics/actions/tree/main/dependabot
+# Do not add a `github-actions` entry here.
+
 version: 2
 updates:
   - package-ecosystem: bun
