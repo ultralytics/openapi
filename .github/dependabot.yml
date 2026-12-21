@@ -1,5 +1,8 @@
 # Ultralytics 🚀 AGPL-3.0 License - https://ultralytics.com/license
 
+# GitHub Actions updates are managed org-wide by https://github.com/ultralytics/actions/tree/main/dependabot
+# Do not add a `github-actions` entry here.
+
 version: 2
 updates:
   - package-ecosystem: bun
@@ -12,12 +15,4 @@ updates:
         patterns: ["*"]
         update-types: ["minor", "patch"]
     open-pull-requests-limit: 10
-    labels: [dependencies]
-
-  - package-ecosystem: github-actions
-    directory: "/"
-    schedule:
-      interval: weekly
-      time: "04:00"
-    open-pull-requests-limit: 5
     labels: [dependencies]
