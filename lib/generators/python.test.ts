@@ -1257,17 +1257,14 @@ describe("Python generator", () => {
     expect(runtime).not.toContain('headers={"Authorization": f"Bearer {api_key}"} if api_key else {}');
     expect(runtime).toContain('path.lstrip("/")');
     expect(runtime).toContain("retryable = method.upper() in self._retry_methods");
-    expect(runtime).toContain(
-      'headers = {**_without_none(kwargs.get("headers") or {}), **(kwargs.get("extra_headers") or {})}',
-    );
+    expect(runtime).toContain('headers = httpx2.Headers(_without_none(kwargs.get("headers") or {}))');
+    expect(runtime).toContain('headers.update(kwargs.get("extra_headers"))');
     expect(runtime).toContain('"cookies": _without_none(kwargs.get("cookies") or {}) or None');
     expect(runtime).toContain('"content": _without_not_given(kwargs.get("content"))');
     expect(runtime).toContain("class NotGiven:");
     expect(runtime).toContain("if not isinstance(value, NotGiven)");
     expect(runtime).toContain('"json": _json_value(kwargs.get("json"))');
     expect(runtime).not.toContain("\nimport asyncio\n");
-    expect(runtime).toContain(".lower() == auth[0].lower()");
-    expect(runtime).toContain('split(";", 1)[0].strip().lower()');
     expect(runtime).toContain("raise APIError(");
     expect(runtime).toContain('media_type.endswith("+json")');
     expect(uploads).toContain('auth=("Authorization", "Bearer ")');

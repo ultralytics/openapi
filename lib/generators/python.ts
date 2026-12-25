@@ -638,9 +638,10 @@ function apiClientSource(async: boolean, hooks: boolean): string {
 
     ${a}def request(self, method: str, path: str, **kwargs: Any) -> Any:
 ${async ? "        import asyncio\n\n" : ""}        retryable = method.upper() in self._retry_methods
-        headers = {**_without_none(kwargs.get("headers") or {}), **(kwargs.get("extra_headers") or {})}
-        if self._api_key and (auth := kwargs.get("auth")) and not any(k.lower() == auth[0].lower() for k in headers):
-            headers[auth[0]] = f"{auth[1]}{self._api_key}"
+        headers = httpx2.Headers(_without_none(kwargs.get("headers") or {}))
+        headers.update(kwargs.get("extra_headers"))
+        if self._api_key and (auth := kwargs.get("auth")):
+            headers.setdefault(auth[0], f"{auth[1]}{self._api_key}")
         server = kwargs.get("server")
         url = self._base_url.join(f"{server.rstrip('/')}/{path.lstrip('/')}" if server else path.lstrip("/"))
         request_kwargs: dict[str, Any] = {
@@ -663,7 +664,7 @@ ${async ? "        import asyncio\n\n" : ""}        retryable = method.upper() i
                 ${w}${async ? "asyncio" : "time"}.sleep(_retry_delay(None, attempt))
                 continue
             if (
-                (retryable or (response.status_code == 429 and request_kwargs["json"] is not None))
+                (retryable or (response.status_code == 429 and kwargs.get("json") is not None))
                 and attempt < self._max_retries
                 and (response.status_code in {408, 409, 429} or response.status_code >= 500)
             ):
