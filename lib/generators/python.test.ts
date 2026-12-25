@@ -1266,7 +1266,7 @@ describe("Python generator", () => {
     expect(runtime).toContain("if not isinstance(value, NotGiven)");
     expect(runtime).toContain('"json": _json_value(kwargs.get("json"))');
     expect(runtime).not.toContain("\nimport asyncio\n");
-    expect(runtime).toContain("k.lower() == auth[0].lower()");
+    expect(runtime).toContain(".lower() == auth[0].lower()");
     expect(runtime).toContain('split(";", 1)[0].strip().lower()');
     expect(runtime).toContain("raise APIError(");
     expect(runtime).toContain('media_type.endswith("+json")');

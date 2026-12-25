@@ -619,8 +619,8 @@ function modelSource(document: OpenApiDocument, resources: Map<string, PythonOpe
 function apiClientSource(async: boolean, hooks: boolean): string {
   const a = async ? "async " : "";
   const w = async ? "await " : "";
-  const sleep = async ? "import asyncio\n                await asyncio.sleep" : "time.sleep";
-  return `class ${async ? "Async" : "Sync"}APIClient(_BaseAPIClient):
+  const sleep = async ? "import asyncio\n            await asyncio.sleep" : "time.sleep";
+  return `class ${async ? "Async" : "Sync"}APIClient:
     def __init__(
         self,
         *,
@@ -631,24 +631,54 @@ function apiClientSource(async: boolean, hooks: boolean): string {
         retry_methods: Sequence[str],
         http_client: httpx2.${async ? "Async" : ""}Client | None,
     ) -> None:
-        super().__init__(api_key=api_key, base_url=base_url, max_retries=max_retries, retry_methods=retry_methods)
+        self._base_url = httpx2.URL(f"{base_url.rstrip('/')}/")
+        self._api_key = api_key
+        self._max_retries = max_retries
+        self._retry_methods = {method.upper() for method in retry_methods}
         self._client = http_client or httpx2.${async ? "Async" : ""}Client(timeout=timeout${hooks ? `, event_hooks={"response": [${async ? "async_" : ""}response_hook]}` : ""})
 
     ${a}def request(self, method: str, path: str, **kwargs: Any) -> Any:
-        url, request_kwargs, retryable = self._prepare(method, path, kwargs)
-        has_json = request_kwargs["json"] is not None
+        retryable = method.upper() in self._retry_methods
+        headers = {**_without_none(kwargs.get("headers") or {}), **(kwargs.get("extra_headers") or {})}
+        if self._api_key and (auth := kwargs.get("auth")) and not any(k.lower() == auth[0].lower() for k in headers):
+            headers[auth[0]] = f"{auth[1]}{self._api_key}"
+        server = kwargs.get("server")
+        url = self._base_url.join(f"{server.rstrip('/')}/{path.lstrip('/')}" if server else path.lstrip("/"))
+        request_kwargs: dict[str, Any] = {
+            "params": kwargs.get("params"),
+            "headers": headers,
+            "cookies": _without_none(kwargs.get("cookies") or {}) or None,
+            "json": _json_value(kwargs.get("json")),
+            "data": kwargs.get("data"),
+            "files": _without_not_given(kwargs.get("files")),
+            "content": _without_not_given(kwargs.get("content")),
+        }
+        if (timeout := kwargs.get("timeout")) is not None:
+            request_kwargs["timeout"] = timeout
         for attempt in range(self._max_retries + 1):
             try:
                 response = ${w}self._client.request(method, url, **request_kwargs)
             except httpx2.HTTPError as error:
                 if not retryable or attempt == self._max_retries:
                     raise APIConnectionError(str(error) or type(error).__name__) from error  # async timeouts lack one
-                ${sleep}(_retry_delay(None, attempt))
-                continue
-            if self._should_retry(response, retryable, has_json, attempt):
-                ${sleep}(_retry_delay(response, attempt))
-                continue
-            return self._parse(response, text=bool(kwargs.get("text")))
+                response = None
+            else:
+                if not (
+                    (retryable or (response.status_code == 429 and request_kwargs["json"] is not None))
+                    and attempt < self._max_retries
+                    and (response.status_code in {408, 409, 429} or response.status_code >= 500)
+                ):
+                    if response.is_error:
+                        raise APIError(response.status_code, response.text, response.headers.get("x-request-id"))
+                    if response.status_code == 204 or not response.content:
+                        return None
+                    media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+                    if media_type == "application/json" or media_type.endswith("+json"):
+                        return response.json()
+                    if kwargs.get("text") or media_type.startswith("text/"):
+                        return response.text
+                    return response.content
+            ${sleep}(_retry_delay(response, attempt))
         raise APIConnectionError("Request was not attempted")
 
     ${a}def close(self) -> None:
@@ -764,60 +794,6 @@ def _retry_delay(response: httpx2.Response | None, attempt: int) -> float:
         except ValueError:
             pass
     return min(0.5 * 2.0**attempt, 8.0)
-
-
-class _BaseAPIClient:
-    def __init__(
-        self,
-        *,
-        api_key: str | None,
-        base_url: str,
-        max_retries: int,
-        retry_methods: Sequence[str],
-    ) -> None:
-        self._base_url = httpx2.URL(f"{base_url.rstrip('/')}/")
-        self._api_key = api_key
-        self._max_retries = max_retries
-        self._retry_methods = {method.upper() for method in retry_methods}
-
-    def _prepare(self, method: str, path: str, kwargs: dict[str, Any]) -> tuple[httpx2.URL, dict[str, Any], bool]:
-        retryable = method.upper() in self._retry_methods
-        headers = {**_without_none(kwargs.get("headers") or {}), **(kwargs.get("extra_headers") or {})}
-        if self._api_key and (auth := kwargs.get("auth")) and not any(k.lower() == auth[0].lower() for k in headers):
-            headers[auth[0]] = f"{auth[1]}{self._api_key}"
-        server = kwargs.get("server")
-        url = self._base_url.join(f"{server.rstrip('/')}/{path.lstrip('/')}" if server else path.lstrip("/"))
-        request_kwargs: dict[str, Any] = {
-            "params": kwargs.get("params"),
-            "headers": headers,
-            "cookies": _without_none(kwargs.get("cookies") or {}) or None,
-            "json": _json_value(kwargs.get("json")),
-            "data": kwargs.get("data"),
-            "files": _without_not_given(kwargs.get("files")),
-            "content": _without_not_given(kwargs.get("content")),
-        }
-        if (timeout := kwargs.get("timeout")) is not None:
-            request_kwargs["timeout"] = timeout
-        return url, request_kwargs, retryable
-
-    def _should_retry(self, response: httpx2.Response, retryable: bool, has_json: bool, attempt: int) -> bool:
-        return (
-            (retryable or (response.status_code == 429 and has_json))
-            and attempt < self._max_retries
-            and (response.status_code in {408, 409, 429} or response.status_code >= 500)
-        )
-
-    def _parse(self, response: httpx2.Response, *, text: bool = False) -> Any:
-        if response.is_error:
-            raise APIError(response.status_code, response.text, response.headers.get("x-request-id"))
-        if response.status_code == 204 or not response.content:
-            return None
-        media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-        if media_type == "application/json" or media_type.endswith("+json"):
-            return response.json()
-        if text or media_type.startswith("text/"):
-            return response.text
-        return response.content
 
 
 ${apiClientSource(false, !!config.python.hooksProvider)}
