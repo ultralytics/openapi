@@ -630,11 +630,11 @@ function apiClientSource(async: boolean, hooks: boolean): string {
         retry_methods: Sequence[str],
         http_client: httpx2.${async ? "Async" : ""}Client | None,
     ) -> None:
+        self._client = http_client or httpx2.${async ? "Async" : ""}Client(timeout=timeout${hooks ? `, event_hooks={"response": [${async ? "async_" : ""}response_hook]}` : ""})
         self._base_url = httpx2.URL(f"{base_url.rstrip('/')}/")
         self._api_key = api_key
         self._max_retries = max_retries
         self._retry_methods = {method.upper() for method in retry_methods}
-        self._client = http_client or httpx2.${async ? "Async" : ""}Client(timeout=timeout${hooks ? `, event_hooks={"response": [${async ? "async_" : ""}response_hook]}` : ""})
 
     ${a}def request(self, method: str, path: str, **kwargs: Any) -> Any:
 ${async ? "        import asyncio\n\n" : ""}        retryable = method.upper() in self._retry_methods
