@@ -619,7 +619,6 @@ function modelSource(document: OpenApiDocument, resources: Map<string, PythonOpe
 function apiClientSource(async: boolean, hooks: boolean): string {
   const a = async ? "async " : "";
   const w = async ? "await " : "";
-  const sleep = async ? "import asyncio\n            await asyncio.sleep" : "time.sleep";
   return `class ${async ? "Async" : "Sync"}APIClient:
     def __init__(
         self,
@@ -638,7 +637,7 @@ function apiClientSource(async: boolean, hooks: boolean): string {
         self._client = http_client or httpx2.${async ? "Async" : ""}Client(timeout=timeout${hooks ? `, event_hooks={"response": [${async ? "async_" : ""}response_hook]}` : ""})
 
     ${a}def request(self, method: str, path: str, **kwargs: Any) -> Any:
-        retryable = method.upper() in self._retry_methods
+${async ? "        import asyncio\n\n" : ""}        retryable = method.upper() in self._retry_methods
         headers = {**_without_none(kwargs.get("headers") or {}), **(kwargs.get("extra_headers") or {})}
         if self._api_key and (auth := kwargs.get("auth")) and not any(k.lower() == auth[0].lower() for k in headers):
             headers[auth[0]] = f"{auth[1]}{self._api_key}"
@@ -661,24 +660,25 @@ function apiClientSource(async: boolean, hooks: boolean): string {
             except httpx2.HTTPError as error:
                 if not retryable or attempt == self._max_retries:
                     raise APIConnectionError(str(error) or type(error).__name__) from error  # async timeouts lack one
-                response = None
-            else:
-                if not (
-                    (retryable or (response.status_code == 429 and request_kwargs["json"] is not None))
-                    and attempt < self._max_retries
-                    and (response.status_code in {408, 409, 429} or response.status_code >= 500)
-                ):
-                    if response.is_error:
-                        raise APIError(response.status_code, response.text, response.headers.get("x-request-id"))
-                    if response.status_code == 204 or not response.content:
-                        return None
-                    media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-                    if media_type == "application/json" or media_type.endswith("+json"):
-                        return response.json()
-                    if kwargs.get("text") or media_type.startswith("text/"):
-                        return response.text
-                    return response.content
-            ${sleep}(_retry_delay(response, attempt))
+                ${w}${async ? "asyncio" : "time"}.sleep(_retry_delay(None, attempt))
+                continue
+            if (
+                (retryable or (response.status_code == 429 and request_kwargs["json"] is not None))
+                and attempt < self._max_retries
+                and (response.status_code in {408, 409, 429} or response.status_code >= 500)
+            ):
+                ${w}${async ? "asyncio" : "time"}.sleep(_retry_delay(response, attempt))
+                continue
+            if response.is_error:
+                raise APIError(response.status_code, response.text, response.headers.get("x-request-id"))
+            if response.status_code == 204 or not response.content:
+                return None
+            media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+            if media_type == "application/json" or media_type.endswith("+json"):
+                return response.json()
+            if kwargs.get("text") or media_type.startswith("text/"):
+                return response.text
+            return response.content
         raise APIConnectionError("Request was not attempted")
 
     ${a}def close(self) -> None:
