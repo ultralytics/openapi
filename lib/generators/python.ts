@@ -238,7 +238,7 @@ function docstring(document: OpenApiDocument, operation: PythonOperation, return
     );
   }
   lines.push(
-    "            timeout (float | httpx2.Timeout, optional): Request timeout override.",
+    "            timeout (float | tuple[float, float], optional): Request timeout override in seconds, or (connect, read).",
     "            extra_headers (dict[str, str], optional): Additional request headers.",
   );
   lines.push("", "        Returns:", `            (${returnType}): The API response.`);
@@ -266,7 +266,7 @@ function methodSource(document: OpenApiDocument, operation: PythonOperation, asy
         ? `${argument.pythonName}: ${type}`
         : `${argument.pythonName}: ${type} | NotGiven = NOT_GIVEN`;
     }),
-    "timeout: float | httpx2.Timeout | None = None",
+    "timeout: float | tuple[float, float] | None = None",
     "extra_headers: dict[str, str] | None = None",
   ].join(", ");
   const returnType = operation.responseName ?? pythonType(document, operation.responseSchema);
@@ -374,7 +374,7 @@ function resourceSource(document: OpenApiDocument, resource: string, operations:
     .join(" ")
     .replace(/"(?:[^"\\]|\\.)*"/g, "");
   const typingImports = ["Any", "BinaryIO", "Literal"].filter((name) => new RegExp(`\\b${name}\\b`).test(types));
-  const typingSource = `${/\bSequence\b/.test(types) ? "from collections.abc import Sequence\n" : ""}from typing import ${[...typingImports, "cast"].join(", ")}\n\nimport httpx2\n\n`;
+  const typingSource = `${/\bSequence\b/.test(types) ? "from collections.abc import Sequence\n" : ""}from typing import ${[...typingImports, "cast"].join(", ")}\n\n`;
   const clientImports = [
     ...(body.includes("NotGiven") ? ["NOT_GIVEN"] : []),
     "AsyncAPIClient",
@@ -619,48 +619,64 @@ function modelSource(document: OpenApiDocument, resources: Map<string, PythonOpe
 function apiClientSource(async: boolean, hooks: boolean): string {
   const a = async ? "async " : "";
   const w = async ? "await " : "";
-  return `class ${async ? "Async" : "Sync"}APIClient:
+  const init = `
     def __init__(
         self,
         *,
         api_key: str | None,
         base_url: str,
-        timeout: float | httpx2.Timeout,
+        timeout: float | tuple[float, float],
         max_retries: int,
         retry_methods: Sequence[str],
-        http_client: httpx2.${async ? "Async" : ""}Client | None,
+        http_client: requests.Session | None,
     ) -> None:
-        self._client = http_client or httpx2.${async ? "Async" : ""}Client(timeout=timeout${hooks ? `, event_hooks={"response": [${async ? "async_" : ""}response_hook]}` : ""})
-        self._base_url = httpx2.URL(f"{base_url.rstrip('/')}/")
+        self._client = http_client or requests.Session()
+        if http_client is None:
+            for scheme in ("http://", "https://"):
+                self._client.mount(scheme, HTTPAdapter(pool_maxsize=MAX_CONNECTIONS))${hooks ? '\n            self._client.hooks["response"].append(response_hook)' : ""}
+        self._base_url = f"{base_url.rstrip('/')}/"
         self._api_key = api_key
+        self._timeout = timeout
         self._max_retries = max_retries
         self._retry_methods = {method.upper() for method in retry_methods}
 
-    ${a}def request(self, method: str, path: str, **kwargs: Any) -> Any:
-${async ? "        import asyncio\n\n" : ""}        retryable = method.upper() in self._retry_methods
-        headers = httpx2.Headers(_without_none(kwargs.get("headers") or {}))
-        headers.update(kwargs.get("extra_headers"))
+    def _request_kwargs(self, path: str, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Encode one operation's inputs as requests.Session.request arguments."""
+        headers = CaseInsensitiveDict(_without_none(kwargs.get("headers") or {}))
+        headers.update(kwargs.get("extra_headers") or {})
         if self._api_key and (auth := kwargs.get("auth")):
             headers.setdefault(auth[0], f"{auth[1]}{self._api_key}")
         server = kwargs.get("server")
-        url = self._base_url.join(f"{server.rstrip('/')}/{path.lstrip('/')}" if server else path.lstrip("/"))
-        request_kwargs: dict[str, Any] = {
+        data = _without_not_given(kwargs.get("content"))
+        if isinstance(data, str):
+            data = data.encode()
+        elif files := _without_not_given(kwargs.get("files")):
+            data = _Multipart(kwargs.get("data") or [], files)
+            headers.setdefault("Content-Type", data.content_type)
+        elif (body := _json_value(kwargs.get("json"))) is not None:
+            data = json.dumps(body, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode()
+            headers.setdefault("Content-Type", "application/json")
+        return {
+            "url": urljoin(self._base_url, f"{server.rstrip('/')}/{path.lstrip('/')}" if server else path.lstrip("/")),
             "params": kwargs.get("params"),
             "headers": headers,
-            "cookies": _without_none(kwargs.get("cookies") or {}) or None,
-            "json": _json_value(kwargs.get("json")),
-            "data": kwargs.get("data"),
-            "files": _without_not_given(kwargs.get("files")),
-            "content": _without_not_given(kwargs.get("content")),
+            "cookies": _without_none(kwargs.get("cookies") or {}),
+            "data": kwargs.get("data") if data is None else data,
+            "timeout": self._timeout if kwargs.get("timeout") is None else kwargs["timeout"],
+            "allow_redirects": False,
+            "auth": self._client.auth or (lambda request: request),  # .netrc must not replace the Authorization header
         }
-        if (timeout := kwargs.get("timeout")) is not None:
-            request_kwargs["timeout"] = timeout
+`;
+  return `class ${async ? "AsyncAPIClient(SyncAPIClient)" : "SyncAPIClient"}:${async ? '\n    """Run each HTTP attempt of the synchronous client in a worker thread."""\n\n    def __init__(self, **kwargs: Any) -> None:\n        super().__init__(**kwargs)\n        # asyncio.to_thread would allow only CPU count + 4 calls at once and delay the exit of asyncio.run\n        self._executor = ThreadPoolExecutor(MAX_CONNECTIONS)\n' : init}
+    ${a}def request(self, method: str, path: str, **kwargs: Any) -> Any:
+${async ? "        import asyncio\n\n        loop = asyncio.get_running_loop()\n" : ""}        retryable = method.upper() in self._retry_methods
+        request_kwargs = self._request_kwargs(path, kwargs)
         for attempt in range(self._max_retries + 1):
             try:
-                response = ${w}self._client.request(method, url, **request_kwargs)
-            except httpx2.HTTPError as error:
+                response = ${async ? "await loop.run_in_executor(\n                    self._executor, partial(copy_context().run, self._client.request, method, **request_kwargs)\n                )" : "self._client.request(method, **request_kwargs)"}
+            except requests.RequestException as error:
                 if not retryable or attempt == self._max_retries:
-                    raise APIConnectionError(str(error) or type(error).__name__) from error  # async timeouts lack one
+                    raise APIConnectionError(str(error) or type(error).__name__) from error
                 ${w}${async ? "asyncio" : "time"}.sleep(_retry_delay(None, attempt))
                 continue
             if (
@@ -670,20 +686,11 @@ ${async ? "        import asyncio\n\n" : ""}        retryable = method.upper() i
             ):
                 ${w}${async ? "asyncio" : "time"}.sleep(_retry_delay(response, attempt))
                 continue
-            if response.is_error:
-                raise APIError(response.status_code, response.text, response.headers.get("x-request-id"))
-            if response.status_code == 204 or not response.content:
-                return None
-            media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
-            if media_type == "application/json" or media_type.endswith("+json"):
-                return response.json()
-            if kwargs.get("text") or media_type.startswith("text/"):
-                return response.text
-            return response.content
+            return _parse_response(response, text=kwargs.get("text", False))
         raise APIConnectionError("Request was not attempted")
 
     ${a}def close(self) -> None:
-        ${w}self._client.${async ? "aclose" : "close"}()
+${async ? "        self._executor.shutdown(wait=False, cancel_futures=True)\n" : ""}        self._client.close()
 `;
 }
 
@@ -693,14 +700,22 @@ function clientSource(config: OpenApiConfig): string {
 import json
 import os
 import time
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from functools import partial
+from io import TextIOBase
+from pathlib import Path
 from typing import Any
-from urllib.parse import quote
+from urllib.parse import quote, urljoin
 
-import httpx2
+import requests
+from requests.adapters import HTTPAdapter
+from requests.structures import CaseInsensitiveDict
+from urllib3.fields import RequestField
 
 ${config.python.authProvider ? "from ._auth import get_api_key\n" : ""}from ._exceptions import APIConnectionError, APIError
-${config.python.hooksProvider ? "from ._hooks import async_response_hook, response_hook\n" : ""}
+${config.python.hooksProvider ? "from ._hooks import response_hook\n" : ""}
 
 def _resolve_api_key(api_key: str | None) -> str | None:
     """Resolve explicit credentials, the environment, then the optional provider."""
@@ -722,6 +737,7 @@ class NotGiven:
 
 
 NOT_GIVEN = NotGiven()
+MAX_CONNECTIONS = 100
 
 
 def _path_parameter(value: Any, *, explode: bool, allow_reserved: bool) -> str:
@@ -738,21 +754,25 @@ def _path_parameter(value: Any, *, explode: bool, allow_reserved: bool) -> str:
     return encode(value)
 
 
-def _query_parameter(name: str, value: Any, *, style: str, explode: bool) -> list[tuple[str, Any]]:
+def _wire_value(value: Any) -> str:
+    return "" if value is None else str(value).lower() if isinstance(value, bool) else str(value)
+
+
+def _query_parameter(name: str, value: Any, *, style: str, explode: bool) -> list[tuple[str, str]]:
     if value is None or isinstance(value, NotGiven):
         return []
     if isinstance(value, dict):
         if style == "deepObject":
-            return [(f"{name}[{key}]", item) for key, item in value.items()]
+            return [(f"{name}[{key}]", _wire_value(item)) for key, item in value.items()]
         if explode:
-            return list(value.items())
+            return [(key, _wire_value(item)) for key, item in value.items()]
         return [(name, ",".join(str(item) for pair in value.items() for item in pair))]
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes)):
         if style == "form" and explode:
-            return [(name, item) for item in value]
+            return [(name, _wire_value(item)) for item in value]
         separator = " " if style == "spaceDelimited" else "|" if style == "pipeDelimited" else ","
         return [(name, separator.join(str(item) for item in value))]
-    return [(name, value)]
+    return [(name, _wire_value(value))]
 
 
 def _without_none(values: dict[str, Any]) -> dict[str, Any]:
@@ -774,21 +794,73 @@ def _json_value(value: Any) -> Any:
     return None if isinstance(value, NotGiven) else value
 
 
-def _form_data(values: dict[str, Any], *, multipart: bool) -> dict[str, Any]:
+def _form_data(values: dict[str, Any], *, multipart: bool) -> list[tuple[str, str]]:
     """Encode object fields as JSON parts for multipart bodies and as exploded fields for URL-encoded bodies."""
     fields: dict[str, Any] = {}
     for name, value in _without_not_given(values).items():
-        if isinstance(value, dict):
-            if multipart:
-                fields[name] = json.dumps(value)
-            else:
-                fields.update(value)
+        if isinstance(value, dict) and not multipart:
+            fields.update(value)
         else:
             fields[name] = value
-    return fields
+    return [
+        (name, json.dumps(item) if isinstance(item, dict) else _wire_value(item))
+        for name, value in fields.items()
+        for item in (value if isinstance(value, (list, tuple)) else [value])
+    ]
 
 
-def _retry_delay(response: httpx2.Response | None, attempt: int) -> float:
+class _Multipart:
+    """Multipart body that streams its files, which requests would load into memory."""
+
+    def __init__(self, data: list[tuple[str, str]], files: dict[str, Any]) -> None:
+        boundary = os.urandom(16).hex()
+        self.content_type = f"multipart/form-data; boundary={boundary}"
+        self._parts: list[Any] = []
+        named = {
+            name: file if isinstance(file, tuple) else (Path(str(getattr(file, "name", "upload"))).name, file)
+            for name, file in files.items()
+        }
+        for name, value in [*data, *named.items()]:
+            field = RequestField.from_tuples(name, value)
+            content = field.data.encode() if isinstance(field.data, str) else field.data
+            if isinstance(content, TextIOBase):
+                raise TypeError("Multipart file uploads must be opened in binary mode, not text mode.")
+            self._parts += [f"--{boundary}\\r\\n{field.render_headers()}".encode(), content, b"\\r\\n"]
+        self._parts.append(f"--{boundary}--\\r\\n".encode())
+        known = all(isinstance(part, bytes) or part.seekable() for part in self._parts)
+        # requests reads len for Content-Length and sends chunks when it is 0
+        self.len = known and sum(
+            len(part) if isinstance(part, bytes) else part.seek(0, os.SEEK_END) for part in self._parts
+        )
+
+    def __iter__(self) -> Iterator[bytes]:
+        for part in self._parts:
+            if isinstance(part, bytes):
+                yield part
+                continue
+            if part.seekable():
+                part.seek(0)
+            while chunk := part.read(65536):
+                yield chunk
+
+
+def _parse_response(response: requests.Response, *, text: bool) -> Any:
+    """Return the decoded body of a successful response or raise APIError."""
+    if "charset" not in response.headers.get("content-type", "").lower():
+        response.encoding = "utf-8"  # requests guesses the encoding, or uses ISO-8859-1 for text
+    if not response.ok:
+        raise APIError(response.status_code, response.text, response.headers.get("x-request-id"))
+    if response.status_code == 204 or not response.content:
+        return None
+    media_type = response.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    if media_type == "application/json" or media_type.endswith("+json"):
+        return json.loads(response.content)
+    if text or media_type.startswith("text/"):
+        return response.text
+    return response.content
+
+
+def _retry_delay(response: requests.Response | None, attempt: int) -> float:
     if response is not None:
         try:
             return min(max(float(response.headers.get("retry-after", "")), 0.0), 60.0)
@@ -842,11 +914,10 @@ function publicClientSource(
   const properties = [...resources.keys()]
     .map((resource) => `        self.${resource} = ${async ? "Async" : ""}${pascal(resource)}(self._client)`)
     .join("\n");
-  const httpClient = `httpx2.${async ? "Async" : ""}Client`;
   const enter = async
     ? `    async def __aenter__(self) -> ${className}:  # noqa: PYI034\n        return self\n\n    async def __aexit__(\n        self,\n        exc_type: type[BaseException] | None,\n        exc: BaseException | None,\n        traceback: object,\n    ) -> None:\n        await self.close()`
     : `    def __enter__(self) -> ${className}:  # noqa: PYI034\n        return self\n\n    def __exit__(\n        self,\n        exc_type: type[BaseException] | None,\n        exc: BaseException | None,\n        traceback: object,\n    ) -> None:\n        self.close()`;
-  return `from __future__ import annotations\n\nfrom collections.abc import Sequence\n\nimport httpx2\n\nfrom ._client import ${apiClient}, _resolve_api_key\nfrom .resources import (\n${imports.map((name) => `    ${name},`).join("\n")}\n)\n\n\nclass ${className}:\n    """Client for the ${pythonDocstringText(config.name, "    ")}."""\n\n    def __init__(\n        self,\n        *,\n        api_key: str | None = None,\n        base_url: str = "${baseUrl}",\n        timeout: float | httpx2.Timeout = 60.0,\n        max_retries: int = 2,\n        retry_methods: Sequence[str] = ("GET", "HEAD", "OPTIONS"),\n        http_client: ${httpClient} | None = None,\n    ) -> None:\n        """Initialize the client.\n\n        Args:\n            api_key (str, optional): API key. Defaults to ${pythonDocstringText(config.apiKey.environment, "            ")}${config.python.authProvider ? " then the configured credential provider" : ""}. Pass an empty string to disable authentication.\n            base_url (str): API base URL.\n            timeout (float | httpx2.Timeout): Request timeout.\n            max_retries (int): Retries for connection errors and retryable responses.\n            retry_methods (Sequence[str]): HTTP methods safe to repeat after network errors or HTTP 408, 409, 429, and 5xx responses. Defaults to GET, HEAD, OPTIONS. Opt in only when the operation is safe to repeat and its request body can be resent.\n            http_client (${httpClient}, optional): Custom HTTP client${config.python.hooksProvider ? ", used as is without the configured response hooks" : ""}.\n        """\n        resolved_api_key = _resolve_api_key(api_key)\n        self._client = ${apiClient}(\n            api_key=resolved_api_key,\n            base_url=base_url,\n            timeout=timeout,\n            max_retries=max_retries,\n            retry_methods=retry_methods,\n            http_client=http_client,\n        )\n${properties}\n\n    ${async ? "async " : ""}def close(self) -> None:\n        """Close the underlying HTTP client."""\n        ${async ? "await " : ""}self._client.close()\n\n${enter}\n`;
+  return `from __future__ import annotations\n\nfrom collections.abc import Sequence\n\nimport requests\n\nfrom ._client import ${apiClient}, _resolve_api_key\nfrom .resources import (\n${imports.map((name) => `    ${name},`).join("\n")}\n)\n\n\nclass ${className}:\n    """Client for the ${pythonDocstringText(config.name, "    ")}."""\n\n    def __init__(\n        self,\n        *,\n        api_key: str | None = None,\n        base_url: str = "${baseUrl}",\n        timeout: float | tuple[float, float] = 60.0,\n        max_retries: int = 2,\n        retry_methods: Sequence[str] = ("GET", "HEAD", "OPTIONS"),\n        http_client: requests.Session | None = None,\n    ) -> None:\n        """Initialize the client.\n\n        Args:\n            api_key (str, optional): API key. Defaults to ${pythonDocstringText(config.apiKey.environment, "            ")}${config.python.authProvider ? " then the configured credential provider" : ""}. Pass an empty string to disable authentication.\n            base_url (str): API base URL.\n            timeout (float | tuple[float, float]): Request timeout in seconds, or (connect, read).\n            max_retries (int): Retries for connection errors and retryable responses.\n            retry_methods (Sequence[str]): HTTP methods safe to repeat after network errors or HTTP 408, 409, 429, and 5xx responses. Defaults to GET, HEAD, OPTIONS. Opt in only when the operation is safe to repeat and its request body can be resent.\n            http_client (requests.Session, optional): Custom HTTP session${config.python.hooksProvider ? ", used as is without the configured response hooks" : ""}.\n        """\n        resolved_api_key = _resolve_api_key(api_key)\n        self._client = ${apiClient}(\n            api_key=resolved_api_key,\n            base_url=base_url,\n            timeout=timeout,\n            max_retries=max_retries,\n            retry_methods=retry_methods,\n            http_client=http_client,\n        )\n${properties}\n\n    ${async ? "async " : ""}def close(self) -> None:\n        """Close the underlying HTTP client."""\n        ${async ? "await " : ""}self._client.close()\n\n${enter}\n`;
 }
 
 export async function generatePython(
@@ -907,7 +978,7 @@ export async function generatePython(
   await Promise.all([
     Bun.write(
       `${output}/pyproject.toml`,
-      `[build-system]\nrequires = ["uv_build>=0.12.3,<0.13"]\nbuild-backend = "uv_build"\n\n[project]\nname = "${config.python.project}"\nversion = "${version}"\n${projectMetadata}\nreadme = "README.md"\nlicense = "${license.id}"\nlicense-files = ["LICENSE"]\ndependencies = ["httpx2>=2.18.1"]${projectUrls}${config.python.cli ? `\n\n[project.scripts]\n${JSON.stringify(config.python.cli.command)} = "${config.python.package}.cli:main"` : ""}\n\n[tool.ruff]\nline-length = 120\n\n[tool.uv.build-backend]\nmodule-name = "${config.python.package}"\n`,
+      `[build-system]\nrequires = ["uv_build>=0.12.3,<0.13"]\nbuild-backend = "uv_build"\n\n[project]\nname = "${config.python.project}"\nversion = "${version}"\n${projectMetadata}\nreadme = "README.md"\nlicense = "${license.id}"\nlicense-files = ["LICENSE"]\ndependencies = ["requests>=2.32.0"]${projectUrls}${config.python.cli ? `\n\n[project.scripts]\n${JSON.stringify(config.python.cli.command)} = "${config.python.package}.cli:main"` : ""}\n\n[tool.ruff]\nline-length = 120\n\n[tool.uv.build-backend]\nmodule-name = "${config.python.package}"\n`,
     ),
     Bun.write(`${output}/README.md`, readme),
     Bun.write(`${output}/LICENSE`, licenseText),

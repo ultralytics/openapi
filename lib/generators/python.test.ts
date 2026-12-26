@@ -61,7 +61,7 @@ describe("Python generator", () => {
     expect(project).toContain('keywords = ["api-client","openapi","sdk"]');
     expect(project).toContain('"Programming Language :: Python :: 3.11"');
     expect(project).toContain('"Programming Language :: Python :: 3.14"');
-    expect(project).toContain('dependencies = ["httpx2>=2.18.1"]');
+    expect(project).toContain('dependencies = ["requests>=2.32.0"]');
     expect(project).toContain('Repository = "https://github.com/ultralytics/openapi"');
     expect(readme).toContain("https://spdx.org/licenses/AGPL-3.0-only.html");
     expect(await Bun.file(join(output, "LICENSE")).text()).toBe(await Bun.file("LICENSE").text());
@@ -176,16 +176,19 @@ describe("Python generator", () => {
       const target = join(directory, "generated");
       await Bun.write(
         hooksProvider,
-        'def response_hook(response):\n    print("sync", response.status_code)\n\n\nasync def async_response_hook(response):\n    print("async", response.status_code)\n',
+        "def response_hook(response, **kwargs):\n    print(response.request.path_url, response.status_code)\n",
       );
       await generatePython(document, { ...config, python: { ...config.python, hooksProvider } }, target);
-      const script = `import asyncio, httpx2\nfrom example_api import AsyncExample, Example\nExample(api_key="", base_url="${server.url}").widgets.list(limit=1)\nExample(api_key="", base_url="${server.url}", http_client=httpx2.Client()).widgets.list(limit=1)\nasyncio.run(AsyncExample(api_key="", base_url="${server.url}").widgets.list(limit=1))\n`;
+      const script = `import asyncio, requests\nfrom example_api import AsyncExample, Example\nExample(api_key="", base_url="${server.url}").widgets.list(limit=1)\nExample(api_key="", base_url="${server.url}", http_client=requests.Session()).widgets.list(limit=2)\nasyncio.run(AsyncExample(api_key="", base_url="${server.url}").widgets.list(limit=3))\n`;
       const child = Bun.spawn(
         ["uv", "run", "--no-project", "--python", "python3", "--with", target, "python", "-c", script],
         { stdout: "pipe" },
       );
       expect(await child.exited).toBe(0);
-      expect((await new Response(child.stdout).text()).trim().split("\n")).toEqual(["sync 200", "async 200"]);
+      expect((await new Response(child.stdout).text()).trim().split("\n")).toEqual([
+        "/widgets?limit=1 200",
+        "/widgets?limit=3 200",
+      ]);
     } finally {
       server.stop(true);
       await rm(directory, { force: true, recursive: true });
@@ -1257,13 +1260,13 @@ describe("Python generator", () => {
     expect(runtime).not.toContain('headers={"Authorization": f"Bearer {api_key}"} if api_key else {}');
     expect(runtime).toContain('path.lstrip("/")');
     expect(runtime).toContain("retryable = method.upper() in self._retry_methods");
-    expect(runtime).toContain('headers = httpx2.Headers(_without_none(kwargs.get("headers") or {}))');
-    expect(runtime).toContain('headers.update(kwargs.get("extra_headers"))');
-    expect(runtime).toContain('"cookies": _without_none(kwargs.get("cookies") or {}) or None');
-    expect(runtime).toContain('"content": _without_not_given(kwargs.get("content"))');
+    expect(runtime).toContain('headers = CaseInsensitiveDict(_without_none(kwargs.get("headers") or {}))');
+    expect(runtime).toContain('headers.update(kwargs.get("extra_headers") or {})');
+    expect(runtime).toContain('"cookies": _without_none(kwargs.get("cookies") or {})');
+    expect(runtime).toContain('data = _without_not_given(kwargs.get("content"))');
     expect(runtime).toContain("class NotGiven:");
     expect(runtime).toContain("if not isinstance(value, NotGiven)");
-    expect(runtime).toContain('"json": _json_value(kwargs.get("json"))');
+    expect(runtime).toContain('_json_value(kwargs.get("json"))');
     expect(runtime).not.toContain("\nimport asyncio\n");
     expect(runtime).toContain("raise APIError(");
     expect(runtime).toContain('media_type.endswith("+json")');
